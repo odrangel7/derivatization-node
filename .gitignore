@@ -1,0 +1,6 @@
+# R / Compound Discoverer run artifacts
+*.dat
+*.orig
+
+# Machine-specific node registration (copy node.json.template and edit paths)
+Node files/node.local.json

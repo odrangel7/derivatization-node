@@ -6,7 +6,7 @@
 # ===============================================================================
 
 needed_pkgs <- c("data.table", "RJSONIO", "dplyr", "stringr", "tidyr")
-for (p in needed_pkgs) if (!requireNamespace(p, quietly = TRUE)) install.packages(p)
+for (p in needed_pkgs) if (!requireNamespace(p, quietly = TRUE)) install.packages(p, repos = "https://cloud.r-project.org")
 library(data.table)
 library(dplyr)
 library(tidyr)
@@ -53,9 +53,13 @@ insert_col_desc <- function(cd, newcol) append(cd, list(newcol))
 # 1. Argument & JSON Parsing #
 #---------------------------#
 # Read arguments and parse JSON input
-args <- commandArgs()
-inputFile <- args[6]
-#inputFile <- "D:/Metabolomics/CompoundDiscoverer_Scripts/registered_node/node_args.json" # use instead of args[6] for testing with a local file
+# Use trailingOnly so we don't have to know which index holds the script
+# vs JSON path vs params (Rscript on Windows shuffles indices based on flags
+# like --vanilla/--no-restore, so hard-coded args[6] breaks when those flags
+# are present).
+args <- commandArgs(trailingOnly = TRUE)
+inputFile <- args[1]
+#inputFile <- "D:/Metabolomics/CompoundDiscoverer_Scripts/registered_node/node_args.json" # use instead for testing with a local file
 
 # Read JSON
 json_content <- readLines(inputFile, warn = FALSE)
@@ -95,11 +99,14 @@ params <- CD_json_in$NodeParameters
 tol <- as.numeric(CD_json_in$NodeParameters[["Tolerance"]])
 
 # Construct config table from UI parameters
-# We check Thiol, DiThiol, Custom 1, Custom 2
+# We check three nitrogen reactions (1N, 2N, 3N derivatization). The
+# parameter Names in node.json (Thiol Mass / DiThiol Mass / Custom 1)
+# are the JSON keys CD sends; only the human-readable display labels
+# are renamed here.
 potential_reactions <- list(
-  list(Label = "Thiol", Mass = as.numeric(CD_json_in$NodeParameters[["Thiol Mass"]])),
-  list(Label = "Di_Thiol", Mass = as.numeric(CD_json_in$NodeParameters[["DiThiol Mass"]])),
-  list(Label = "Custom 1", Mass = as.numeric(CD_json_in$NodeParameters[["Custom 1 Mass"]]))
+  list(Label = "1_nitrogen", Mass = as.numeric(CD_json_in$NodeParameters[["Thiol Mass"]])),
+  list(Label = "2_nitrogen", Mass = as.numeric(CD_json_in$NodeParameters[["DiThiol Mass"]])),
+  list(Label = "3_nitrogen", Mass = as.numeric(CD_json_in$NodeParameters[["Custom 1"]]))
 )
 
 # Convert to data.table and filter out disabled (Mass = 0) reactions
@@ -333,10 +340,8 @@ close(jsonfileconn)
 
 
 ###save an image in the same directory to check on R
-save.image(file = paste0(
-  dirname(
-    sub(".*=", "", args[4])
-  ), "/CD node Rimage.dat"
-))
+# Use the node_args.json directory (inputFile) instead of args[4] so this
+# works regardless of how many flags Rscript was launched with.
+save.image(file = paste0(dirname(inputFile), "/CD node Rimage.dat"))
 
 message("Node execution complete.")

@@ -5,13 +5,13 @@
 # Version: v4.0
 # ===============================================================================
 
-needed_pkgs <- c("data.table", "RJSONIO", "dplyr", "stringr", "tidyr")
+needed_pkgs <- c("data.table", "RJSONIO")
 for (p in needed_pkgs) if (!requireNamespace(p, quietly = TRUE)) install.packages(p, repos = "https://cloud.r-project.org")
 library(data.table)
-library(dplyr)
-library(tidyr)
-library(stringr)
 library(RJSONIO)
+
+# Set CD_NODE_DEBUG=1 in the environment to also save the R session image.
+debug_mode <- identical(Sys.getenv("CD_NODE_DEBUG"), "1")
 
 #------------------#
 # Helper Functions #
@@ -67,9 +67,17 @@ json_content <- paste(json_content, collapse = "\n")
 json_content <- gsub("\u00A0", "", json_content) # Clean non-breaking spaces
 CD_json_in <- fromJSON(json_content, simplify = FALSE)
 
-# Setup Output Directory (Use input directory to avoid permission issues)
-outdir <- file.path("c:/temp", "cd_out") ##I use this because sometimes CD has issues with writing on its own directories
-if (!dir.exists(outdir)) dir.create(outdir, showWarnings = FALSE)
+# Setup Output Directory.
+# Default is c:/temp/cd_out (CD sometimes cannot write to its own directories);
+# override with the CD_NODE_OUTDIR environment variable. Each workflow gets its
+# own subfolder so concurrent runs do not overwrite each other. If the folder
+# cannot be created, fall back to the folder holding node_args.json.
+outbase <- Sys.getenv("CD_NODE_OUTDIR", unset = "c:/temp/cd_out")
+wf_id <- gsub("[^A-Za-z0-9_-]", "_", as.character(CD_json_in$CurrentWorkflowID)[1])
+if (is.na(wf_id) || !nzchar(wf_id)) wf_id <- "workflow"
+outdir <- file.path(outbase, wf_id)
+dir.create(outdir, showWarnings = FALSE, recursive = TRUE)
+if (!dir.exists(outdir)) outdir <- dirname(inputFile)
 
 # Setup Logging
 log_file <- file.path(outdir, "script_log.txt")
@@ -97,6 +105,11 @@ params <- CD_json_in$NodeParameters
 
 ##read node parameters 
 tol <- as.numeric(CD_json_in$NodeParameters[["Tolerance"]])
+if (length(tol) != 1 || is.na(tol) || tol <= 0) {
+  log_msg(sprintf("Error: Tolerance must be a positive number (got '%s').",
+                  paste(CD_json_in$NodeParameters[["Tolerance"]], collapse = ",")))
+  stop("Invalid Tolerance parameter.")
+}
 
 # Construct config table from UI parameters
 # We check three nitrogen reactions (1N, 2N, 3N derivatization). The
@@ -112,6 +125,9 @@ potential_reactions <- list(
 # Convert to data.table and filter out disabled (Mass = 0) reactions
 reaction_config <- rbindlist(potential_reactions)
 reaction_config <- reaction_config[Mass != 0 & !is.na(Mass)]
+if (nrow(reaction_config) == 0) {
+  log_msg("Warning: all reaction mass shifts are 0/NA; no reactions are active, only an empty 'Pairs' column will be added.")
+}
 
 message(sprintf("Running with Tolerance=%.4f", tol))
 message("Active Reactions:")
@@ -128,6 +144,20 @@ setDT(Compounds)
 setDT(CmpdsPerFile)
 setDT(InpFile)
 
+# Fail early with a clear message if CD table columns are not as expected
+require_cols <- function(dt, cols, tbl) {
+  missing_cols <- setdiff(cols, names(dt))
+  if (length(missing_cols) > 0) {
+    msg <- sprintf("Table '%s' is missing required column(s): %s. Available: %s",
+                   tbl, paste(missing_cols, collapse = ", "), paste(names(dt), collapse = ", "))
+    log_msg(paste("Error:", msg))
+    stop(msg)
+  }
+}
+require_cols(Compounds, c("Compounds ID", "Calc MW"), "Compounds")
+require_cols(CmpdsPerFile, c("Compounds per File ID", "Study File ID", "Calc MW"), "Compounds per File")
+require_cols(InpFile, c("Study File ID", "Sample Type"), "Input Files")
+
 #---------------------------#
 # 4. Processing Logic       #
 #---------------------------#
@@ -142,6 +172,11 @@ for (i in seq_len(nrow(reaction_config))) {
 # Identify Controls
 ControlSampleIDs <- InpFile[grepl("Control", `Sample Type`, ignore.case = TRUE), `Study File ID`]
 ControlCmpds <- CmpdsPerFile[`Study File ID` %in% ControlSampleIDs]
+if (length(ControlSampleIDs) == 0) {
+  log_msg("Warning: no input file has 'Control' in its Sample Type; no precursors can be found and all flags will be FALSE.")
+} else {
+  log_msg(sprintf("Control files: %d (%d compound rows)", length(ControlSampleIDs), nrow(ControlCmpds)))
+}
 
 # Loop Reactions for Matching
 for (i in seq_len(nrow(reaction_config))) {
@@ -151,10 +186,8 @@ for (i in seq_len(nrow(reaction_config))) {
   col_is_prod <- rxn$Label
   col_is_prec <- paste0("Suspected_precursor_", rxn$Label)
 
-# Initialize the flag columns to FALSE if they don't exist yet to prevent crashes
-if (!col_is_prod %in% names(Compounds)) Compounds[, (col_is_prod) := FALSE]
-if (!col_is_prod %in% names(ControlCmpds)) ControlCmpds[, (col_is_prod) := FALSE]
-  
+  # NOTE: in ControlCmpds, the col_is_prod flag set below marks control compounds
+  # that are PRECURSORS (their expected product mass was found in Compounds).
   # A. Identify Products
   # Compounds matching Expected Mass from Controls
   ControlCmpds[, `:=`(Target_Min = get(col_expected) - tol, 
@@ -271,9 +304,8 @@ if (length(pair_matches_list) > 0) {
     all_pairs[, .(ID = Prod_ID, Label = PairLabel)]
   )
   labels_per_id <- stack[, .(NewPairs = paste(unique(Label), collapse = ", ")), by = ID]
-  Compounds <- merge(Compounds, labels_per_id, by.x = "Compounds ID", by.y = "ID", all.x = TRUE)
-  Compounds[!is.na(NewPairs), Pairs := NewPairs]
-  Compounds[, NewPairs := NULL]
+  # Update-join keeps the original row and column order of Compounds
+  Compounds[labels_per_id, Pairs := i.NewPairs, on = .(`Compounds ID` = ID)]
 }
 
 #---------------------------#
@@ -340,8 +372,8 @@ close(jsonfileconn)
 
 
 ###save an image in the same directory to check on R
-# Use the node_args.json directory (inputFile) instead of args[4] so this
-# works regardless of how many flags Rscript was launched with.
-save.image(file = paste0(dirname(inputFile), "/CD node Rimage.dat"))
+# Only when CD_NODE_DEBUG=1. Uses the node_args.json directory (inputFile) so
+# this works regardless of how many flags Rscript was launched with.
+if (debug_mode) save.image(file = paste0(dirname(inputFile), "/CD node Rimage.dat"))
 
 message("Node execution complete.")

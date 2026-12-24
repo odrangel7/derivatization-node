@@ -20,10 +20,9 @@ By comparing potential products against precursors found in control samples, the
 
 ## Installation & Setup
 1. Clone or download this repository to your local machine.
-2. Copy `Node files/node.json.template` to `node.json` (or `node.local.json`) and open it in a text editor.
-3. Replace the `<PATH_TO_Rscript.exe>` placeholder in `ExecutablePath` to point to your local `Rscript.exe` (e.g., `"C:\\Program Files\\R\\R-4.5.2\\bin\\Rscript.exe"`).
-4. Replace `<PATH_TO_REPO>` in `ExecutableCommandLineArguments` with the absolute path of the `ExpectedCompounds_Node_Paper.R` script on your machine.
-5. Register the `node.json` file in Compound Discoverer as a custom Scripting Node.
+2. Run `Rscript setup_node.R` from the repository folder. It fills in the paths of your `Rscript.exe` and of the node script and writes `Node files/node.local.json` (an existing one is backed up to `node.local.json.bak`).
+   *Manual alternative:* copy `Node files/node.json.template` to `node.json`, replace `<PATH_TO_Rscript.exe>` with the full path of your `Rscript.exe` (e.g. `"C:\\Program Files\\R\\R-4.5.2\\bin\\Rscript.exe"`) and `<PATH_TO_REPO>` with the absolute path of the repository folder.
+3. Register the generated `node.local.json` (or your edited `node.json`) in Compound Discoverer as a custom Scripting Node.
 
 ## Data for testing
 Data presented in the manuscript can be downloaded at **insert the link when published**

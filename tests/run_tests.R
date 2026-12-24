@@ -48,16 +48,17 @@ check("flag_reaction: control precursor without product is NOT flagged", identic
 check("flag_reaction: Compounds matching the precursor mass flagged", identical(fl$is_comp_prec, c(TRUE, FALSE, FALSE)))
 
 # ---- End-to-end: write CD-style tables + node_args.json, run the node -------
-run_node <- function(compounds, cmpdsperfile, inputfiles, tol, shifts, tag) {
+run_node <- function(compounds, cmpdsperfile, inputfiles, tol, shifts, tag, extra = list()) {
   d <- file.path(tempdir(), tag); dir.create(d, showWarnings = FALSE)
   f <- function(n, x) { fn <- file.path(d, n); write.table(x, fn, sep = "\t", row.names = FALSE, quote = TRUE); fn }
   cd <- function(x) lapply(names(x), function(n) list(ColumnName = n, ID = "", DataType = "String", Options = setNames(list(), character(0))))
   args <- list(CurrentWorkflowID = tag, ExpectedResponsePath = file.path(d, "resp.json"), ResultFilePath = "x", Version = 1,
                NodeParameters = list(Tolerance = as.character(tol), `Thiol Mass` = as.character(shifts[1]),
-                                     `DiThiol Mass` = as.character(shifts[2]), `Custom 1` = as.character(shifts[3])),
+                                     `DiThiol Mass` = as.character(shifts[2]), `Custom 1` = as.character(shifts[3]))[c(1:4)],
                Tables = list(list(TableName = "Compounds", DataFile = f("c.txt", compounds), ColumnDescriptions = cd(compounds)),
                              list(TableName = "CmpdsPerFile", DataFile = f("p.txt", cmpdsperfile), ColumnDescriptions = cd(cmpdsperfile)),
                              list(TableName = "InputFiles", DataFile = f("i.txt", inputfiles), ColumnDescriptions = cd(inputfiles))))
+  args$NodeParameters <- c(args$NodeParameters, extra)
   writeLines(toJSON(args), file.path(d, "args.json"))
   Sys.setenv(CD_NODE_OUTDIR = file.path(d, "out"))
   out <- suppressWarnings(system2(file.path(R.home("bin"), "Rscript"), c("--vanilla", shQuote(script), shQuote(file.path(d, "args.json"))),
@@ -130,6 +131,26 @@ check("non-numeric tolerance stops with a clear error", !r4$ok && any(grepl("Tol
 bad <- copy(b$Compounds); setnames(bad, "Calc MW", "CalcMW")
 r5 <- run_node(bad, b$CmpdsPerFile, b$InputFiles, tol = 0.002, shifts = c(ME, 2 * ME, 0), tag = "bad_col")
 check("missing required column stops with a clear error", !r5$ok && any(grepl("missing required column", r5$log)))
+
+# ---- Decoy (false-pair) estimate ----------------------------------------------
+set.seed(1)
+ctrl <- runif(40, 150, 600)
+comp <- c(ctrl + 119.04046, runif(300, 100, 900))   # 40 planted products + background
+ds <- decoy_summary(comp, ctrl, 119.04046, 0.002)
+check("decoy_summary: real products >= planted products", ds$summary$real_products >= 40)
+check("decoy_summary: decoy hits are far below real hits", ds$summary$decoy_mean < 0.25 * ds$summary$real_products)
+check("decoy_summary: false fraction in [0, 1]", ds$summary$est_false_fraction >= 0 && ds$summary$est_false_fraction <= 1)
+check("decoy_summary: no real hits gives NA fraction", is.na(decoy_summary(c(10, 20), c(500), 119.04046, 0.002)$summary$est_false_fraction))
+dense <- decoy_summary(seq(100, 900, by = 0.001), c(300, 400), 119.04046, 0.002)   # chance matches everywhere
+check("decoy_summary: dense data gives a high false fraction", dense$summary$est_false_fraction > 0.5)
+
+# end-to-end with the option on
+b <- build_ctrl_clean(ME)
+args_on <- run_node(b$Compounds, b$CmpdsPerFile, b$InputFiles, tol = 0.002, shifts = c(ME, 2 * ME, 0), tag = "fp_on", extra = list(`Estimate False Pairs` = "True"))
+fpf <- file.path(tempdir(), "fp_on", "out", "fp_on", "false_pair_estimate.csv")
+check("false_pair_estimate.csv written when enabled", args_on$ok && file.exists(fpf))
+if (file.exists(fpf)) check("standards data: ~0 chance matches", all(fread(fpf)$decoy_mean < 1))
+check("false_pair_estimate.csv NOT written by default", !file.exists(file.path(tempdir(), "me_correct", "out", "me_correct", "false_pair_estimate.csv")))
 
 cat(sprintf("\n%d failure(s)\n", n_fail))
 quit(status = if (n_fail == 0) 0L else 1L)

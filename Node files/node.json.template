@@ -38,6 +38,13 @@
       "Description": "Mass shift for 2_nitrogen reaction. Set to 0 to disable."
     },
     {
+      "Category":"General",
+	  "Name": "Estimate False Pairs",
+      "DataType": "Boolean",
+      "DefaultValue": "false",
+      "Description": "Estimate chance matches by repeating the search with decoy mass shifts (written to the node log and false_pair_estimate.csv)."
+    },
+    {
       "Category":"Additional Reactions",
 	  "Name": "Custom 1",
       "DataType": "Float",

@@ -37,10 +37,31 @@ Data presented in the manuscript can be downloaded at **insert the link when pub
    * **DiThiol Mass** (2_nitrogen): Mass shift for the 2-nitrogen reaction. Set to `0` to disable.
    * **Custom 1** (3_nitrogen): Mass shift for the 3-nitrogen reaction. Set to `0` to disable.
 
+   * **Estimate False Pairs** (optional, default off): repeats the search with decoy mass shifts (the real shift plus integer-Da offsets of ±5 to ±10 Da) and reports how many "products" appear by chance. The summary goes to the node log and to `false_pair_estimate.csv` next to the other node output files. Use it to report a target-decoy false-pair estimate for your data and tolerance.
+
+## How the matching works
+For each active reaction (mass shift `Δ`), using the neutral `Calc MW` of every compound:
+1. **Expected products:** every compound detected in the **Control** files (not only those unique to them) gets an expected product mass, `Calc MW + Δ`.
+2. **Products and precursors, from one join:** the expected masses are matched against all compounds in the *Compounds* table (within the tolerance). A compound that matches is a **product**. A control compound that has at least one matching product is a **suspected precursor**; control compounds with no detected product are *not* flagged. This is why precursors are determined from the matches and not simply from the Control list.
+3. **Pairs:** products are linked to their precursors (`Product = Precursor + Δ`), producing the `Pairs` labels (e.g. `1_nitrogen_1`).
+
+The mass shifts are reagent-specific (for example +78.0139 for 2-mercaptoethanol or +119.0405 for N-acetylcysteamine, per reactive site); the reaction labels `1_nitrogen`/`2_nitrogen`/`3_nitrogen` are the three configurable slots.
+
 ## Output
 Upon successful execution, the node will append new data to your Compound Discoverer result tables:
 * **Boolean Flags:** New columns indicating whether a compound is a product (e.g., `1_nitrogen = True`) or a precursor (e.g., `Suspected_precursor_1_nitrogen = True`).
 * **Pairs Column:** A `Pairs` column detailing specific Precursor-Product linkages, allowing for easy sorting and filtering of successfully derivatized components.
+
+## Tests
+A dependency-free test suite (base R) checks the matching functions and runs the node end-to-end on synthetic Compound Discoverer tables built from exact masses of deoxynivalenol and four methacrylate standards (HEMA, TEGDMA, UDMA, BisGMA) with 2-mercaptoethanol adducts, including negative controls (wrong reagent shift, mismatched control):
+
+```
+Rscript tests/run_tests.R
+```
+
+## Advanced settings (environment variables)
+* `CD_NODE_OUTDIR`: base folder for node output files (default `c:/temp/cd_out`; a subfolder per workflow is created).
+* `CD_NODE_DEBUG=1`: also save the R session image (`CD node Rimage.dat`) next to the node input JSON.
 
 ## License
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.

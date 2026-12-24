@@ -57,6 +57,24 @@ mass_shift_pairs <- function(a_mw, b_mw, shift, tol) {
   B[A, on = .(mw >= lo, mw <= hi), .(a = i.a, b = x.b), nomatch = NULL, allow.cartesian = TRUE]
 }
 
+# Target-decoy estimate of chance matches. The same search is repeated with decoy
+# shifts (real shift + integer-Da offsets, which keep the mass-defect distribution
+# but correspond to no real reaction; |offset| >= 5 stays clear of isotope spacings).
+# Decoy hits estimate how many of the real hits are expected by chance.
+decoy_summary <- function(comp_mw, ctrl_mw, shift, tol, offsets = c(-10:-5, 5:10)) {
+  per_decoy <- rbindlist(lapply(offsets, function(o) {
+    fl <- flag_reaction(comp_mw, ctrl_mw, shift + o, tol)
+    data.table(offset = o, decoy_shift = shift + o,
+               products = sum(fl$is_product), control_precursors = sum(fl$is_ctrl_prec))
+  }))
+  real <- flag_reaction(comp_mw, ctrl_mw, shift, tol)
+  n_real <- sum(real$is_product)
+  list(per_decoy = per_decoy,
+       summary = data.table(shift = shift, real_products = n_real,
+                            decoy_mean = mean(per_decoy$products), decoy_max = max(per_decoy$products),
+                            est_false_fraction = if (n_real > 0) min(1, mean(per_decoy$products) / n_real) else NA_real_))
+}
+
 # One reaction: control compounds (ctrl_mw) are paired with Compounds (comp_mw)
 # whose mass equals control mass + shift, in ONE join. That single result gives
 #  - products:           Compounds with at least one control compound as precursor
@@ -128,6 +146,8 @@ params <- CD_json_in$NodeParameters
 
 ##read node parameters 
 tol <- as.numeric(CD_json_in$NodeParameters[["Tolerance"]])
+# Optional (default off; absent in workflows saved by earlier versions)
+estimate_fp <- isTRUE(as.logical(CD_json_in$NodeParameters[["Estimate False Pairs"]]))
 if (length(tol) != 1 || is.na(tol) || tol <= 0) {
   log_msg(sprintf("Error: Tolerance must be a positive number (got '%s').",
                   paste(CD_json_in$NodeParameters[["Tolerance"]], collapse = ",")))
@@ -215,6 +235,23 @@ for (i in seq_len(nrow(reaction_config))) {
                  ControlCmpds[fl$is_ctrl_prec, `Compounds per File ID`]]
   log_msg(sprintf("%s (shift %.5f): %d products, %d control precursors",
                   rxn$Label, rxn$Mass, sum(fl$is_product), sum(fl$is_ctrl_prec)))
+}
+
+# Optional false-pair estimate (target-decoy); written to false_pair_estimate.csv and the log
+if (estimate_fp && nrow(reaction_config) > 0) {
+  fp <- rbindlist(lapply(seq_len(nrow(reaction_config)), function(i) {
+    rxn <- reaction_config[i]
+    d <- decoy_summary(Compounds$`Calc MW`, ControlCmpds$`Calc MW`, rxn$Mass, tol)$summary
+    d[, reaction := rxn$Label]
+    d
+  }))
+  setcolorder(fp, "reaction")
+  safe_write(fp, file.path(outdir, "false_pair_estimate.csv"))
+  for (i in seq_len(nrow(fp))) {
+    log_msg(sprintf("False-pair estimate %s: %d real products vs %.1f mean (max %d) at decoy shifts -> ~%s expected by chance",
+                    fp$reaction[i], fp$real_products[i], fp$decoy_mean[i], fp$decoy_max[i],
+                    if (is.na(fp$est_false_fraction[i])) "n/a" else sprintf("%.0f%%", 100 * fp$est_false_fraction[i])))
+  }
 }
 
 #---------------------------#

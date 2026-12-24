@@ -234,6 +234,16 @@ require_cols(Compounds, c("Compounds ID", "Calc MW"), "Compounds")
 require_cols(CmpdsPerFile, c("Compounds per File ID", "Study File ID", "Calc MW"), "Compounds per File")
 require_cols(InpFile, c("Study File ID", "Sample Type"), "Input Files")
 
+# Reaction labels become new columns; they must not overwrite existing CD columns
+reserved <- c(names(Compounds), names(CmpdsPerFile), "Pairs")
+clash <- reaction_config$Label[reaction_config$Label %in% reserved |
+                                 paste0("Suspected_precursor_", reaction_config$Label) %in% reserved]
+if (length(clash) > 0) {
+  msg <- sprintf("Reaction label(s) clash with existing table columns: %s. Choose different labels.", paste(clash, collapse = ", "))
+  log_msg(paste("Error:", msg))
+  stop(msg)
+}
+
 #---------------------------#
 # 4. Processing Logic       #
 #---------------------------#

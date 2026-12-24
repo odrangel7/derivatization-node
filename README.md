@@ -66,7 +66,7 @@ Rscript tests/run_tests.R
 
 ## AI assistance disclosure
 AI tools were used in developing this software; the author reviewed the results and is responsible for the content.
-* **Version 1.0 (tag `v1.0-paper`):** the script was optimized with the help of AI tools (stated in the script header).
+* **Version 1.0 (tag `v1.0-paper`):** the script was optimized with the help of an AI tool other than Claude (stated in the script header).
 * **Development after v1.0** (input validation, single-join matching refactor, test suite, optional false-pair estimate, ppm tolerance, extra reactions, `setup_node.R`, reaction labels and README updates): written with Claude Code (Anthropic, model Claude Sonnet 5.5) under the author's direction. Commits made with this assistance carry a `Co-Authored-By` trailer. Every change was checked against the previous script's output and the tests in `tests/`.
 
 ## License

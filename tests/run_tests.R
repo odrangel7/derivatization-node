@@ -176,6 +176,8 @@ rbad <- run_node(b$Compounds, b$CmpdsPerFile, b$InputFiles, tol = 0.002, shifts 
 check("invalid Tolerance Unit stops with a clear error", !rbad$ok && any(grepl("Tolerance Unit must be", rbad$log)))
 rdup <- run_node(b$Compounds, b$CmpdsPerFile, b$InputFiles, tol = 0.002, shifts = c(ME, 2 * ME, 0), tag = "dup_label", extra = list(`Extra Reactions` = "Product_1x=50"))
 check("duplicate reaction label stops with a clear error", !rdup$ok && any(grepl("labels must be unique", rdup$log)))
+rclash <- run_node(b$Compounds, b$CmpdsPerFile, b$InputFiles, tol = 0.002, shifts = c(ME, 2 * ME, 0), tag = "clash_label", extra = list(`Extra Reactions` = "Pairs=50"))
+check("reaction label clashing with an existing column stops with a clear error", !rclash$ok && any(grepl("clash with existing", rclash$log)))
 
 cat(sprintf("\n%d failure(s)\n", n_fail))
 quit(status = if (n_fail == 0) 0L else 1L)

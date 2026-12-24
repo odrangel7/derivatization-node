@@ -49,6 +49,29 @@ safe_write <- function(df, path) {
 
 insert_col_desc <- function(cd, newcol) append(cd, list(newcol))
 
+# All pairs (a, b) with |b_mw - (a_mw + shift)| <= tol, as row indices into the
+# input vectors. Single non-equi join; every flag below is derived from it.
+mass_shift_pairs <- function(a_mw, b_mw, shift, tol) {
+  A <- data.table(a = seq_along(a_mw), lo = a_mw + shift - tol, hi = a_mw + shift + tol)
+  B <- data.table(b = seq_along(b_mw), mw = b_mw)
+  B[A, on = .(mw >= lo, mw <= hi), .(a = i.a, b = x.b), nomatch = NULL, allow.cartesian = TRUE]
+}
+
+# One reaction: control compounds (ctrl_mw) are paired with Compounds (comp_mw)
+# whose mass equals control mass + shift, in ONE join. That single result gives
+#  - products:           Compounds with at least one control compound as precursor
+#  - control precursors: control compounds with at least one detected product
+#                        (precursors without a detected product are not flagged)
+#  - comp_precursors:    Compounds matching a control precursor's own mass
+flag_reaction <- function(comp_mw, ctrl_mw, shift, tol) {
+  pr <- mass_shift_pairs(ctrl_mw, comp_mw, shift, tol)
+  is_ctrl_prec <- seq_along(ctrl_mw) %in% pr$a
+  same <- mass_shift_pairs(ctrl_mw[is_ctrl_prec], comp_mw, 0, tol)
+  list(is_product = seq_along(comp_mw) %in% pr$b,
+       is_ctrl_prec = is_ctrl_prec,
+       is_comp_prec = seq_along(comp_mw) %in% same$b)
+}
+
 #---------------------------#
 # 1. Argument & JSON Parsing #
 #---------------------------#
@@ -181,92 +204,19 @@ if (length(ControlSampleIDs) == 0) {
 # Loop Reactions for Matching
 for (i in seq_len(nrow(reaction_config))) {
   rxn <- reaction_config[i]
-
-  col_expected <- paste0("Expected_", rxn$Label)
   col_is_prod <- rxn$Label
   col_is_prec <- paste0("Suspected_precursor_", rxn$Label)
 
-  # NOTE: in ControlCmpds, the col_is_prod flag set below marks control compounds
-  # that are PRECURSORS (their expected product mass was found in Compounds).
-  # A. Identify Products
-  # Compounds matching Expected Mass from Controls
-  ControlCmpds[, `:=`(Target_Min = get(col_expected) - tol, 
-                      Target_Max = get(col_expected) + tol)]
+  fl <- flag_reaction(Compounds$`Calc MW`, ControlCmpds$`Calc MW`, rxn$Mass, tol)
 
-  matched_idx <- Compounds[ControlCmpds,
-    on = .(`Calc MW` >= Target_Min, `Calc MW` <= Target_Max),
-    which = TRUE, nomatch = NULL
-  ]
-
-  Compounds[, (col_is_prod) := FALSE]
-  Compounds[unique(matched_idx), (col_is_prod) := TRUE]
-
-  # B. Identify Precursors
-  # Get the products we just found
-  prod_subset <- Compounds[get(col_is_prod) == TRUE]
-
-  if (nrow(prod_subset) > 0) {
-    # 1. Define bounds in the Product Subset
-    prod_subset[, `:=`(MW_min = `Calc MW` - tol, MW_max = `Calc MW` + tol)]
-    
-    # We cannot use get(col_expected) inside 'on'. 
-    # We create 'Temp_Join_Mass' in ControlCmpds to represent the dynamic column.
-    ControlCmpds[, Temp_Join_Mass := get(col_expected)]
-    
-    # 3. Perform the Join
-    matched_ctrl_idx <- ControlCmpds[prod_subset,
-                                     on = .(Temp_Join_Mass >= MW_min, Temp_Join_Mass <= MW_max),
-                                     which = TRUE, nomatch = NULL
-    ]
-    
-    
-    # 4. Clean up temp column immediately
-    ControlCmpds[, Temp_Join_Mass := NULL]
-    
-    # 5. Update Control Flags
-    ControlCmpds[, (col_is_prod) := FALSE]
-    ControlCmpds[unique(matched_ctrl_idx), (col_is_prod) := TRUE]
-    
-  } else {
-    ControlCmpds[, (col_is_prod) := FALSE]
-  }
-    
-  # ---------------------------------------------------------
-  # C. Map Valid Precursors back to Compounds
-  # ---------------------------------------------------------
-  
-  # LOGIC FIX: Define valid_precursors AFTER the flags in ControlCmpds have been updated above
-  valid_precursors <- ControlCmpds[get(col_is_prod) == TRUE]
-  
-  # Flag in CmpdsPerFile
-  # Note: ensure 'Compounds per File ID' exists in both
-  if(nrow(valid_precursors) > 0) {
-    ids_to_flag <- valid_precursors$`Compounds per File ID`
-    CmpdsPerFile[, (col_is_prec) := `Compounds per File ID` %in% ids_to_flag]
-  } else {
-    CmpdsPerFile[, (col_is_prec) := FALSE]
-  }
-  
-  # Flag in Compounds (Precursor Flag)
-  if (nrow(valid_precursors) > 0) {
-    valid_precursors[, `:=`(MW_min = `Calc MW` - tol, MW_max = `Calc MW` + tol)]
-    
-    matched_prec_idx <- Compounds[valid_precursors,
-                                  on = .(`Calc MW` >= MW_min, `Calc MW` <= MW_max),
-                                  which = TRUE, nomatch = NULL
-    ]
-    Compounds[, (col_is_prec) := FALSE]
-    Compounds[unique(matched_prec_idx), (col_is_prec) := TRUE]
-  } else {
-    Compounds[, (col_is_prec) := FALSE]
-  }
-  
-  # Cleanup temp col
-  rm_cols <- grep("Target_|MW_|Exp.*_min|Exp.*_max", names(ControlCmpds), value = TRUE)
-  if (length(rm_cols) > 0) ControlCmpds[, (rm_cols) := NULL]
+  Compounds[, (col_is_prod) := fl$is_product]
+  Compounds[, (col_is_prec) := fl$is_comp_prec]
+  CmpdsPerFile[, (col_is_prec) := `Compounds per File ID` %in%
+                 ControlCmpds[fl$is_ctrl_prec, `Compounds per File ID`]]
+  log_msg(sprintf("%s (shift %.5f): %d products, %d control precursors",
+                  rxn$Label, rxn$Mass, sum(fl$is_product), sum(fl$is_ctrl_prec)))
 }
-  
-  
+
 #---------------------------#
 # 5. Pairs Logic            #
 #---------------------------#
@@ -281,14 +231,14 @@ for (i in seq_len(nrow(reaction_config))) {
   # Skip if cols missing (safety)
   if (!col_prod %in% names(Compounds) || !col_prec %in% names(Compounds)) next
 
-  precursors <- Compounds[get(col_prec) == TRUE, .(ID = `Compounds ID`, MW = `Calc MW`)]
-  products <- Compounds[get(col_prod) == TRUE, .(ID = `Compounds ID`, MW = `Calc MW`)]
+  prec_idx <- which(Compounds[[col_prec]])
+  prod_idx <- which(Compounds[[col_prod]])
+  if (length(prec_idx) == 0 || length(prod_idx) == 0) next
 
-  if (nrow(precursors) == 0 || nrow(products) == 0) next
-
-  # Match: Product = Precursor + Mass
-  precursors[, `:=`(Min = MW + rxn$Mass - tol, Max = MW + rxn$Mass + tol)]
-  matches <- products[precursors, on = .(MW >= Min, MW <= Max), .(Prod_ID = x.ID, Prec_ID = i.ID), nomatch = NULL]
+  # Product = Precursor + Mass
+  pr <- mass_shift_pairs(Compounds$`Calc MW`[prec_idx], Compounds$`Calc MW`[prod_idx], rxn$Mass, tol)
+  matches <- data.table(Prod_ID = Compounds$`Compounds ID`[prod_idx[pr$b]],
+                        Prec_ID = Compounds$`Compounds ID`[prec_idx[pr$a]])
 
   matches <- matches[Prod_ID != Prec_ID]
   if (nrow(matches) > 0) {

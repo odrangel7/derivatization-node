@@ -21,7 +21,7 @@
 	  "Name": "Tolerance",
       "DataType": "Float",
       "DefaultValue": "0.005",
-      "Description": "Mass tolerance (Da) for matching."
+      "Description": "Mass tolerance for matching, in the unit chosen under Tolerance Unit (Da or ppm of the expected mass)."
     },
     {
       "Category":"General",
@@ -39,6 +39,13 @@
     },
     {
       "Category":"General",
+	  "Name": "Tolerance Unit",
+      "DataType": "String",
+      "DefaultValue": "Da",
+      "Description": "Unit of Tolerance: Da or ppm."
+    },
+    {
+      "Category":"General",
 	  "Name": "Estimate False Pairs",
       "DataType": "Boolean",
       "DefaultValue": "false",
@@ -50,6 +57,13 @@
       "DataType": "Float",
       "DefaultValue": "0.0",
       "Description": "Mass shift for 3_nitrogen reaction. Set to 0 to disable."
+    },
+    {
+      "Category":"Additional Reactions",
+	  "Name": "Extra Reactions",
+      "DataType": "String",
+      "DefaultValue": "",
+      "Description": "Optional extra reactions as Label=Mass pairs separated by semicolons, e.g. Acetyl=42.01056; Methyl=14.01565."
     }
   ]
 }

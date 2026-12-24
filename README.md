@@ -32,11 +32,13 @@ Data presented in the manuscript can be downloaded at **insert the link when pub
 1. Add the **"Expected Compounds 2.0"** node to your Compound Discoverer workflow as a Post-Processing node.
 2. Ensure it is connected to upstream nodes that output the **Compounds**, **Compounds per File**, and **Input Files** tables.
 3. Select the node in your workflow to configure its parameters:
-   * **Tolerance:** Mass tolerance in Daltons (Da) for matching precursors to products. (Default: `0.005`)
+   * **Tolerance:** Mass tolerance for matching precursors to products, in the unit set below. (Default: `0.005` Da)
    * **Thiol Mass** (1_nitrogen): Mass shift for the 1-nitrogen reaction. Set to `0` to disable. (The parameter keeps its original name for compatibility with saved workflows.)
    * **DiThiol Mass** (2_nitrogen): Mass shift for the 2-nitrogen reaction. Set to `0` to disable.
    * **Custom 1** (3_nitrogen): Mass shift for the 3-nitrogen reaction. Set to `0` to disable.
 
+   * **Tolerance Unit:** `Da` (default) or `ppm` (relative to the expected mass).
+   * **Extra Reactions** (optional): any number of additional reactions as `Label=Mass` pairs separated by semicolons, e.g. `Acetyl=42.01056; Methyl=14.01565`. Each gets its own product/precursor flag columns and pair labels, in addition to the three slots above.
    * **Estimate False Pairs** (optional, default off): repeats the search with decoy mass shifts (the real shift plus integer-Da offsets of ±5 to ±10 Da) and reports how many "products" appear by chance. The summary goes to the node log and to `false_pair_estimate.csv` next to the other node output files. Use it to report a target-decoy false-pair estimate for your data and tolerance.
 
 ## How the matching works

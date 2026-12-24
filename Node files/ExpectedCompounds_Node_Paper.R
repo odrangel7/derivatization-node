@@ -51,23 +51,39 @@ insert_col_desc <- function(cd, newcol) append(cd, list(newcol))
 
 # All pairs (a, b) with |b_mw - (a_mw + shift)| <= tol, as row indices into the
 # input vectors. Single non-equi join; every flag below is derived from it.
-mass_shift_pairs <- function(a_mw, b_mw, shift, tol) {
-  A <- data.table(a = seq_along(a_mw), lo = a_mw + shift - tol, hi = a_mw + shift + tol)
+# tol is in Da, or in ppm of the expected mass when ppm = TRUE.
+mass_shift_pairs <- function(a_mw, b_mw, shift, tol, ppm = FALSE) {
+  target <- a_mw + shift
+  t <- if (ppm) abs(target) * tol / 1e6 else tol
+  A <- data.table(a = seq_along(a_mw), lo = target - t, hi = target + t)
   B <- data.table(b = seq_along(b_mw), mw = b_mw)
   B[A, on = .(mw >= lo, mw <= hi), .(a = i.a, b = x.b), nomatch = NULL, allow.cartesian = TRUE]
+}
+
+# Parse "Label=Mass; Label2=Mass2" (the 'Extra Reactions' parameter) into a table.
+parse_reactions <- function(x) {
+  empty <- data.table(Label = character(), Mass = numeric())
+  if (is.null(x) || length(x) == 0 || is.na(x[1]) || !nzchar(trimws(x[1]))) return(empty)
+  parts <- trimws(strsplit(x[1], ";", fixed = TRUE)[[1]])
+  parts <- parts[nzchar(parts)]
+  kv <- strsplit(parts, "=", fixed = TRUE)
+  ok <- vapply(kv, function(k) length(k) == 2 && nzchar(trimws(k[1])) &&
+                 !is.na(suppressWarnings(as.numeric(k[2]))), logical(1))
+  if (!all(ok)) stop(sprintf("Cannot parse Extra Reactions entry '%s'. Use Label=Mass pairs separated by ';' (e.g. Acetyl=42.01056; DTT=153.99).", parts[!ok][1]))
+  data.table(Label = trimws(vapply(kv, `[`, "", 1)), Mass = as.numeric(vapply(kv, `[`, "", 2)))
 }
 
 # Target-decoy estimate of chance matches. The same search is repeated with decoy
 # shifts (real shift + integer-Da offsets, which keep the mass-defect distribution
 # but correspond to no real reaction; |offset| >= 5 stays clear of isotope spacings).
 # Decoy hits estimate how many of the real hits are expected by chance.
-decoy_summary <- function(comp_mw, ctrl_mw, shift, tol, offsets = c(-10:-5, 5:10)) {
+decoy_summary <- function(comp_mw, ctrl_mw, shift, tol, offsets = c(-10:-5, 5:10), ppm = FALSE) {
   per_decoy <- rbindlist(lapply(offsets, function(o) {
-    fl <- flag_reaction(comp_mw, ctrl_mw, shift + o, tol)
+    fl <- flag_reaction(comp_mw, ctrl_mw, shift + o, tol, ppm)
     data.table(offset = o, decoy_shift = shift + o,
                products = sum(fl$is_product), control_precursors = sum(fl$is_ctrl_prec))
   }))
-  real <- flag_reaction(comp_mw, ctrl_mw, shift, tol)
+  real <- flag_reaction(comp_mw, ctrl_mw, shift, tol, ppm)
   n_real <- sum(real$is_product)
   list(per_decoy = per_decoy,
        summary = data.table(shift = shift, real_products = n_real,
@@ -81,10 +97,10 @@ decoy_summary <- function(comp_mw, ctrl_mw, shift, tol, offsets = c(-10:-5, 5:10
 #  - control precursors: control compounds with at least one detected product
 #                        (precursors without a detected product are not flagged)
 #  - comp_precursors:    Compounds matching a control precursor's own mass
-flag_reaction <- function(comp_mw, ctrl_mw, shift, tol) {
-  pr <- mass_shift_pairs(ctrl_mw, comp_mw, shift, tol)
+flag_reaction <- function(comp_mw, ctrl_mw, shift, tol, ppm = FALSE) {
+  pr <- mass_shift_pairs(ctrl_mw, comp_mw, shift, tol, ppm)
   is_ctrl_prec <- seq_along(ctrl_mw) %in% pr$a
-  same <- mass_shift_pairs(ctrl_mw[is_ctrl_prec], comp_mw, 0, tol)
+  same <- mass_shift_pairs(ctrl_mw[is_ctrl_prec], comp_mw, 0, tol, ppm)
   list(is_product = seq_along(comp_mw) %in% pr$b,
        is_ctrl_prec = is_ctrl_prec,
        is_comp_prec = seq_along(comp_mw) %in% same$b)
@@ -148,6 +164,13 @@ params <- CD_json_in$NodeParameters
 tol <- as.numeric(CD_json_in$NodeParameters[["Tolerance"]])
 # Optional (default off; absent in workflows saved by earlier versions)
 estimate_fp <- isTRUE(as.logical(CD_json_in$NodeParameters[["Estimate False Pairs"]]))
+tol_unit <- CD_json_in$NodeParameters[["Tolerance Unit"]]
+if (is.null(tol_unit) || !nzchar(trimws(tol_unit))) tol_unit <- "Da"
+if (!tolower(trimws(tol_unit)) %in% c("da", "ppm")) {
+  log_msg(sprintf("Error: Tolerance Unit must be 'Da' or 'ppm' (got '%s').", tol_unit))
+  stop("Invalid Tolerance Unit parameter.")
+}
+tol_ppm <- tolower(trimws(tol_unit)) == "ppm"
 if (length(tol) != 1 || is.na(tol) || tol <= 0) {
   log_msg(sprintf("Error: Tolerance must be a positive number (got '%s').",
                   paste(CD_json_in$NodeParameters[["Tolerance"]], collapse = ",")))
@@ -167,12 +190,20 @@ potential_reactions <- list(
 
 # Convert to data.table and filter out disabled (Mass = 0) reactions
 reaction_config <- rbindlist(potential_reactions)
+extra_rxn <- tryCatch(parse_reactions(CD_json_in$NodeParameters[["Extra Reactions"]]),
+                      error = function(e) { log_msg(paste("Error:", conditionMessage(e))); stop(e) })
+reaction_config <- rbind(reaction_config, extra_rxn)
 reaction_config <- reaction_config[Mass != 0 & !is.na(Mass)]
+if (anyDuplicated(reaction_config$Label)) {
+  log_msg(sprintf("Error: reaction labels must be unique (duplicated: %s).",
+                  paste(unique(reaction_config$Label[duplicated(reaction_config$Label)]), collapse = ", ")))
+  stop("Duplicated reaction labels.")
+}
 if (nrow(reaction_config) == 0) {
   log_msg("Warning: all reaction mass shifts are 0/NA; no reactions are active, only an empty 'Pairs' column will be added.")
 }
 
-message(sprintf("Running with Tolerance=%.4f", tol))
+message(sprintf("Running with Tolerance=%s %s", format(tol), if (tol_ppm) "ppm" else "Da"))
 message("Active Reactions:")
 print(reaction_config)
 
@@ -227,7 +258,7 @@ for (i in seq_len(nrow(reaction_config))) {
   col_is_prod <- rxn$Label
   col_is_prec <- paste0("Suspected_precursor_", rxn$Label)
 
-  fl <- flag_reaction(Compounds$`Calc MW`, ControlCmpds$`Calc MW`, rxn$Mass, tol)
+  fl <- flag_reaction(Compounds$`Calc MW`, ControlCmpds$`Calc MW`, rxn$Mass, tol, tol_ppm)
 
   Compounds[, (col_is_prod) := fl$is_product]
   Compounds[, (col_is_prec) := fl$is_comp_prec]
@@ -241,7 +272,7 @@ for (i in seq_len(nrow(reaction_config))) {
 if (estimate_fp && nrow(reaction_config) > 0) {
   fp <- rbindlist(lapply(seq_len(nrow(reaction_config)), function(i) {
     rxn <- reaction_config[i]
-    d <- decoy_summary(Compounds$`Calc MW`, ControlCmpds$`Calc MW`, rxn$Mass, tol)$summary
+    d <- decoy_summary(Compounds$`Calc MW`, ControlCmpds$`Calc MW`, rxn$Mass, tol, ppm = tol_ppm)$summary
     d[, reaction := rxn$Label]
     d
   }))
@@ -273,7 +304,7 @@ for (i in seq_len(nrow(reaction_config))) {
   if (length(prec_idx) == 0 || length(prod_idx) == 0) next
 
   # Product = Precursor + Mass
-  pr <- mass_shift_pairs(Compounds$`Calc MW`[prec_idx], Compounds$`Calc MW`[prod_idx], rxn$Mass, tol)
+  pr <- mass_shift_pairs(Compounds$`Calc MW`[prec_idx], Compounds$`Calc MW`[prod_idx], rxn$Mass, tol, tol_ppm)
   matches <- data.table(Prod_ID = Compounds$`Compounds ID`[prod_idx[pr$b]],
                         Prec_ID = Compounds$`Compounds ID`[prec_idx[pr$a]])
 

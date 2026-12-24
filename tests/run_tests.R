@@ -152,5 +152,30 @@ check("false_pair_estimate.csv written when enabled", args_on$ok && file.exists(
 if (file.exists(fpf)) check("standards data: ~0 chance matches", all(fread(fpf)$decoy_mean < 1))
 check("false_pair_estimate.csv NOT written by default", !file.exists(file.path(tempdir(), "me_correct", "out", "me_correct", "false_pair_estimate.csv")))
 
+# ---- ppm tolerance and extra reactions --------------------------------------------
+pp <- mass_shift_pairs(500, c(500 + 100 + 0.0005, 500 + 100 + 0.002), 100, 2, ppm = TRUE)   # 2 ppm of 600 = 0.0012 Da
+check("ppm tolerance: 0.5 mDa inside, 2 mDa outside (2 ppm at m/z 600)", identical(as.integer(pp$b), 1L))
+pp2 <- mass_shift_pairs(c(100, 1000), c(200.0015, 1100.0015), 100, 2, ppm = TRUE)          # same offset, scales with mass
+check("ppm tolerance scales with mass", identical(as.integer(pp2$b), 2L))
+pr <- parse_reactions("Acetyl=42.01056; Methyl = 14.01565 ;")
+check("parse_reactions: labels and masses", identical(pr$Label, c("Acetyl", "Methyl")) && isTRUE(all.equal(pr$Mass, c(42.01056, 14.01565))))
+check("parse_reactions: empty/NULL gives empty table", nrow(parse_reactions("")) == 0 && nrow(parse_reactions(NULL)) == 0)
+check("parse_reactions: malformed entry is rejected", inherits(try(parse_reactions("Acetyl:42"), silent = TRUE), "try-error") &&
+                                                       inherits(try(parse_reactions("A=abc"), silent = TRUE), "try-error"))
+
+b <- build_ctrl_clean(ME)
+rp <- run_node(b$Compounds, b$CmpdsPerFile, b$InputFiles, tol = 20, shifts = c(0, 0, 0), tag = "extra_ppm",
+               extra = list(`Tolerance Unit` = "ppm", `Extra Reactions` = sprintf("Thiol_ME=%.5f; Thiol_2ME=%.5f", ME, 2 * ME)))
+check("extra reactions + ppm: node runs", rp$ok)
+if (rp$ok) {
+  check("extra reactions create their own flag columns", all(c("Thiol_ME", "Suspected_precursor_Thiol_ME", "Thiol_2ME") %in% names(rp$res)))
+  check("extra reaction finds the same 5 +1 ME products", setequal(rp$res[Thiol_ME == TRUE, Name], c("DON+1x", "HEMA+1x", "TEGDMA+1x", "UDMA+1x", "BisGMA+1x")))
+  check("pair labels use the custom label", rp$res[Pairs != "", all(grepl("Thiol_2?ME_", Pairs))])
+}
+rbad <- run_node(b$Compounds, b$CmpdsPerFile, b$InputFiles, tol = 0.002, shifts = c(ME, 2 * ME, 0), tag = "bad_unit", extra = list(`Tolerance Unit` = "mDa"))
+check("invalid Tolerance Unit stops with a clear error", !rbad$ok && any(grepl("Tolerance Unit must be", rbad$log)))
+rdup <- run_node(b$Compounds, b$CmpdsPerFile, b$InputFiles, tol = 0.002, shifts = c(ME, 2 * ME, 0), tag = "dup_label", extra = list(`Extra Reactions` = "1_nitrogen=50"))
+check("duplicate reaction label stops with a clear error", !rdup$ok && any(grepl("labels must be unique", rdup$log)))
+
 cat(sprintf("\n%d failure(s)\n", n_fail))
 quit(status = if (n_fail == 0) 0L else 1L)

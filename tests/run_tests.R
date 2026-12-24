@@ -98,24 +98,24 @@ b <- build_ctrl_clean(ME)
 r <- run_node(b$Compounds, b$CmpdsPerFile, b$InputFiles, tol = 0.002, shifts = c(ME, 2 * ME, 0), tag = "me_correct")
 check("node runs end-to-end (ME data, ME shifts)", r$ok)
 if (r$ok) {
-  one <- r$res[`1_nitrogen` == TRUE, Name]; two <- r$res[`2_nitrogen` == TRUE, Name]
+  one <- r$res[`Product_1x` == TRUE, Name]; two <- r$res[`Product_2x` == TRUE, Name]
   check("1x products: DON, HEMA, TEGDMA, UDMA, BisGMA each +1 ME",
         setequal(one, c("DON+1x", "HEMA+1x", "TEGDMA+1x", "UDMA+1x", "BisGMA+1x")))
   check("2x products: only the three dimethacrylates +2 ME", setequal(two, c("TEGDMA+2x", "UDMA+2x", "BisGMA+2x")))
   check("precursors are the 5 standards, not the unrelated compound",
-        setequal(r$res[Suspected_precursor_1_nitrogen == TRUE, Name], names(std)))
+        setequal(r$res[Suspected_precursor_Product_1x == TRUE, Name], names(std)))
   check("unrelated compound has no flags and no pairs",
-        r$res[Name == "unrelated", !`1_nitrogen` & !Suspected_precursor_1_nitrogen & Pairs == ""])
+        r$res[Name == "unrelated", !`Product_1x` & !Suspected_precursor_Product_1x & Pairs == ""])
   check("13 compounds carry a pair label (5 precursors + 5 x1 + 3 x2 products)", r$res[Pairs != "", .N] == 13)
   check("per-file precursor flags only on control rows",
-        r$per_file[Suspected_precursor_1_nitrogen == TRUE, all(`Study File ID` == 1L)])
+        r$per_file[Suspected_precursor_Product_1x == TRUE, all(`Study File ID` == 1L)])
 }
 
 # 2) Negative control: same data, wrong reagent (NAC shifts) -> nothing should match
 r2 <- run_node(b$Compounds, b$CmpdsPerFile, b$InputFiles, tol = 0.002, shifts = c(NAC, 2 * NAC, 0), tag = "wrong_reagent")
 check("wrong reagent: node runs", r2$ok)
 if (r2$ok) check("wrong reagent (NAC shift on ME data): zero products and zero pairs",
-                 r2$res[, sum(`1_nitrogen`) + sum(`2_nitrogen`)] == 0 && r2$res[Pairs != "", .N] == 0)
+                 r2$res[, sum(`Product_1x`) + sum(`Product_2x`)] == 0 && r2$res[Pairs != "", .N] == 0)
 
 # 3) Negative control: control that does not contain the standards -> no precursors
 bc <- build_ctrl_clean(ME)
@@ -123,7 +123,7 @@ bc$CmpdsPerFile <- bc$CmpdsPerFile[`Study File ID` == 2L | `Compounds ID` == bc$
 bc$CmpdsPerFile[, `Compounds per File ID` := .I]
 r3 <- run_node(bc$Compounds, bc$CmpdsPerFile, bc$InputFiles, tol = 0.002, shifts = c(ME, 2 * ME, 0), tag = "wrong_control")
 if (r3$ok) check("mismatched control: zero products and zero pairs",
-                 r3$res[, sum(`1_nitrogen`) + sum(`2_nitrogen`)] == 0 && r3$res[Pairs != "", .N] == 0) else check("mismatched control: node runs", FALSE)
+                 r3$res[, sum(`Product_1x`) + sum(`Product_2x`)] == 0 && r3$res[Pairs != "", .N] == 0) else check("mismatched control: node runs", FALSE)
 
 # 4) Bad inputs fail loudly
 r4 <- run_node(b$Compounds, b$CmpdsPerFile, b$InputFiles, tol = "abc", shifts = c(ME, 2 * ME, 0), tag = "bad_tol")
@@ -174,7 +174,7 @@ if (rp$ok) {
 }
 rbad <- run_node(b$Compounds, b$CmpdsPerFile, b$InputFiles, tol = 0.002, shifts = c(ME, 2 * ME, 0), tag = "bad_unit", extra = list(`Tolerance Unit` = "mDa"))
 check("invalid Tolerance Unit stops with a clear error", !rbad$ok && any(grepl("Tolerance Unit must be", rbad$log)))
-rdup <- run_node(b$Compounds, b$CmpdsPerFile, b$InputFiles, tol = 0.002, shifts = c(ME, 2 * ME, 0), tag = "dup_label", extra = list(`Extra Reactions` = "1_nitrogen=50"))
+rdup <- run_node(b$Compounds, b$CmpdsPerFile, b$InputFiles, tol = 0.002, shifts = c(ME, 2 * ME, 0), tag = "dup_label", extra = list(`Extra Reactions` = "Product_1x=50"))
 check("duplicate reaction label stops with a clear error", !rdup$ok && any(grepl("labels must be unique", rdup$log)))
 
 cat(sprintf("\n%d failure(s)\n", n_fail))

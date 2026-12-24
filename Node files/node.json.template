@@ -2,7 +2,7 @@
   "Guid": "43a4264e-5cb5-40bc-9d92-1f01995250c7",
   "Category": "Scripting nodes", 
   "Name": "Expected Compounds 2.0",
-  "Description": "Calculates expected compounds based on 1-, 2- or 3-nitrogen derivatization mass shifts.",
+  "Description": "Flags derivatization products and their precursors from reagent mass shifts (1x, 2x or 3x reagent additions, plus optional extra reactions).",
   "Version": 2,
   "DevelopedBy": "Oscar Daniel Rangel Huerta",
   "WorkflowType":"Post-Processing",
@@ -28,14 +28,14 @@
 	  "Name": "Thiol Mass",
       "DataType": "Float",
       "DefaultValue": "119.04046",
-      "Description": "Mass shift for 1_nitrogen reaction. Set to 0 to disable."
+      "Description": "Mass shift for one reagent addition (Product_1x). Set to 0 to disable."
     },
     {
       "Category":"General",
 	  "Name": "DiThiol Mass",
       "DataType": "Float",
       "DefaultValue": "238.08092",
-      "Description": "Mass shift for 2_nitrogen reaction. Set to 0 to disable."
+      "Description": "Mass shift for two reagent additions (Product_2x). Set to 0 to disable."
     },
     {
       "Category":"General",
@@ -56,7 +56,7 @@
 	  "Name": "Custom 1",
       "DataType": "Float",
       "DefaultValue": "0.0",
-      "Description": "Mass shift for 3_nitrogen reaction. Set to 0 to disable."
+      "Description": "Mass shift for three reagent additions (Product_3x). Set to 0 to disable."
     },
     {
       "Category":"Additional Reactions",

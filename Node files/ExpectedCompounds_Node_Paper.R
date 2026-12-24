@@ -3,6 +3,7 @@
 # Name   : SpectraMinds Expected Compounds (Registered Node Version)
 # Author : Oscar Daniel Rangel Huerta (SpectraMinds), Optimized by AI
 # Version: v4.0
+# AI assistance: see "AI assistance disclosure" in the repository README.
 # ===============================================================================
 
 needed_pkgs <- c("data.table", "RJSONIO")
@@ -178,14 +179,15 @@ if (length(tol) != 1 || is.na(tol) || tol <= 0) {
 }
 
 # Construct config table from UI parameters
-# We check three nitrogen reactions (1N, 2N, 3N derivatization). The
-# parameter Names in node.json (Thiol Mass / DiThiol Mass / Custom 1)
-# are the JSON keys CD sends; only the human-readable display labels
-# are renamed here.
+# Three built-in reaction slots (one, two or three reagent molecules added:
+# Product_1x, Product_2x, Product_3x), plus any number of user-defined reactions
+# from the "Extra Reactions" parameter. The parameter Names in node.json
+# (Thiol Mass / DiThiol Mass / Custom 1) are the JSON keys CD sends and are kept
+# unchanged so workflows saved with earlier versions still load.
 potential_reactions <- list(
-  list(Label = "1_nitrogen", Mass = as.numeric(CD_json_in$NodeParameters[["Thiol Mass"]])),
-  list(Label = "2_nitrogen", Mass = as.numeric(CD_json_in$NodeParameters[["DiThiol Mass"]])),
-  list(Label = "3_nitrogen", Mass = as.numeric(CD_json_in$NodeParameters[["Custom 1"]]))
+  list(Label = "Product_1x", Mass = as.numeric(CD_json_in$NodeParameters[["Thiol Mass"]])),
+  list(Label = "Product_2x", Mass = as.numeric(CD_json_in$NodeParameters[["DiThiol Mass"]])),
+  list(Label = "Product_3x", Mass = as.numeric(CD_json_in$NodeParameters[["Custom 1"]]))
 )
 
 # Convert to data.table and filter out disabled (Mass = 0) reactions
